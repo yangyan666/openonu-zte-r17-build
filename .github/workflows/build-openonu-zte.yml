@@ -1,4 +1,4 @@
-name: build-openonu-zte-17
+name: build-openonu-zte-f7615tv3
 on:
   workflow_dispatch:
     inputs:
@@ -43,37 +43,32 @@ jobs:
           python3 scripts/patch-feeds.py --strict
           ./scripts/feeds update -i
           ./scripts/feeds install -a
-      - name: Configure 17 ZTE profiles
+      - name: Configure zte_f7615tv3 only
         run: |
           {
             echo CONFIG_TARGET_zte=y
             echo CONFIG_TARGET_zte_zx279133=y
-            echo CONFIG_TARGET_MULTI_PROFILE=y
-            echo CONFIG_TARGET_PER_DEVICE_ROOTFS=y
-            grep -o 'CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_[A-Za-z0-9_-]*=y' .github/workflows/build-zte.yml | sort -u
-            grep -o 'CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_[A-Za-z0-9_-]*' .github/workflows/build-zte.yml | sort -u | sed 's/$/=""/'
+            echo CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615tv3=y
+            grep -o 'CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7615tv3=[^ ]*' .github/workflows/build-zte.yml || true
           } > .config
           make defconfig
-          grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config
-          n=$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config)
-          echo profiles=$n
-          test $n -eq 17
+          echo '--- effective device config ---'
+          grep '^CONFIG_TARGET_DEVICE_zte_zx279133' .config || true
+          grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615tv3=y$' .config
       - name: Download sources
         run: make download -j8 || make download -j1 V=s
-      - name: Compile fleet
+      - name: Compile
         run: env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
       - name: Collect images
         run: |
           mkdir -p release_out
-          cp -v bin/targets/zte/zx279133/*-squashfs-sysupgrade.bin release_out/ || true
-          cp -v bin/targets/zte/zx279133/*-initramfs.itb release_out/ || true
+          cp -v bin/targets/zte/zx279133/*f7615tv3*-squashfs-sysupgrade.bin release_out/ || true
+          cp -v bin/targets/zte/zx279133/*f7615tv3*-initramfs.itb release_out/ || true
           ls -lh release_out/
-          echo sysupgrade=$(ls -1 release_out/*-squashfs-sysupgrade.bin | wc -l)
-          echo initramfs=$(ls -1 release_out/*-initramfs.itb | wc -l)
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: openonu-zte-17
+          name: openonu-zte-f7615tv3
           path: openonu/release_out/*
           if-no-files-found: error
           retention-days: 14
