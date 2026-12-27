@@ -48,13 +48,21 @@ jobs:
           {
             echo CONFIG_TARGET_zte=y
             echo CONFIG_TARGET_zte_zx279133=y
-            echo CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615tv3=y
+            echo CONFIG_TARGET_MULTI_PROFILE=y
+            echo CONFIG_TARGET_PER_DEVICE_ROOTFS=y
+            grep -o 'CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615tv3=y' .github/workflows/build-zte.yml
             grep -o 'CONFIG_TARGET_DEVICE_PACKAGES_zte_zx279133_DEVICE_zte_f7615tv3=[^ ]*' .github/workflows/build-zte.yml || true
+            cat configs/zte.config
           } > .config
           make defconfig
-          echo '--- effective device config ---'
-          grep '^CONFIG_TARGET_DEVICE_zte_zx279133' .config || true
-          grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615tv3=y$' .config
+          echo '--- effective target/device ---'
+          grep -E '^CONFIG_(TARGET_zte_zx279133|TARGET_MULTI_PROFILE|TARGET_PER_DEVICE_ROOTFS|LINUX_7_4)=' .config || true
+          grep -E '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_[A-Za-z0-9_-]*=y$' .config || true
+          bad=0
+          for s in CONFIG_TARGET_zte_zx279133=y CONFIG_TARGET_MULTI_PROFILE=y CONFIG_TARGET_PER_DEVICE_ROOTFS=y CONFIG_LINUX_7_4=y CONFIG_PACKAGE_kmod-zte-npu=y CONFIG_PACKAGE_zte-pon-tools=y CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7615tv3=y; do
+            grep -q "^$s$" .config || { echo "MISSING: $s"; bad=1; }
+          done
+          test "$bad" -eq 0
       - name: Download sources
         run: make download -j8 || make download -j1 V=s
       - name: Compile
