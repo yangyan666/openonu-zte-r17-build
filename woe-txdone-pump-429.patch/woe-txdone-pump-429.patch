@@ -16,7 +16,8 @@ tokens the hardware popped out of TX_TOK_RING that already carry a PA, recycle
 them through the existing zte_woe_133_recycle_one_tok_locked() and republish
 BP_WR / TX_TOK_RING_WR with the same ordering the driver-fed path uses.
 Idempotent: only in-flight tokens with a valid PA are touched, so nothing
-changes when the normal completion feed is active.
+changes when the normal completion feed is active. tx_free_batches (debugfs
+batches=) now advances, which is the live indicator that reclaim works.
 
 Signed-off-by: yangyan666 <yangyan666@users.noreply.github.com>
 ---
@@ -49,7 +50,7 @@ Signed-off-by: yangyan666 <yangyan666@users.noreply.github.com>
  	}
  }
  
-@@ -2304,6 +2314,79 @@
+@@ -2304,6 +2314,78 @@
  }
  
  /*
@@ -88,8 +89,7 @@ Signed-off-by: yangyan666 <yangyan666@users.noreply.github.com>
 +
 +	p = &w->ports[woe_id];
 +	if (!READ_ONCE(p->initialized) || !p->ddr_virt ||
-+	    !p->token_in_flight || !p->token_pa_valid || !p->token_pa_map ||
-+	    !p->tok_ring_depth)
++	    !p->token_pa_valid || !p->token_pa_map || !p->tok_ring_depth)
 +		return 0;
 +
 +	buf_ring = (__be32 *)((u8 *)p->ddr_virt + p->buf_ring_off);
