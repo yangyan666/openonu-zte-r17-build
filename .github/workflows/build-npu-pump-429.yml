@@ -31,7 +31,7 @@ jobs:
         run: git log -1 --format='%H %ci %s'
       - name: Apply 429 patch
         run: |
-          find ../builder -type f -name '*429*' -size +1k -print -exec cp -v {} target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch \;
+          find ../builder -type f -name '*429*.patch' -size +1k -print -exec cp -v {} target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch \;
           wc -l target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch
           grep -c 'zte_woe_133_pump_tx_done_locked' target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch || true
       - name: Free disk
