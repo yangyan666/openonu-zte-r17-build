@@ -5,7 +5,7 @@ on:
       ref:
         description: OpenONU ref (branch or commit) to build
         required: true
-        default: 64648330bbeba19ec90a5311d5a4ff14341a729d
+        default: 233d68ff4cac388f5f2771e16e7750dc91735ceb
 permissions:
   contents: read
 concurrency:
@@ -25,8 +25,18 @@ jobs:
           ref: "${{ inputs.ref }}"
           path: openonu
           fetch-depth: 1
+      - name: Checkout builder payload (patches)
+        uses: actions/checkout@v4
+        with:
+          path: builder
+          fetch-depth: 1
       - name: Show commit
         run: git log -1 --format='%H %ci %s'
+      - name: Apply 429 WOE TX-done pump patch
+        run: |
+          cp -v ../builder/woe-txdone-pump-429.patch target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch
+          ls -l target/linux/zte/patches-7.4/ | tail -5
+          grep -c 'zte_woe_133_pump_tx_done_locked' target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch
       - name: Free disk space
         run: |
           df -h
@@ -67,11 +77,12 @@ jobs:
         run: make download -j8 || make download -j1 V=s
       - name: Compile
         run: env -u CI -u GITHUB_ACTIONS make -j$(nproc) || env -u CI -u GITHUB_ACTIONS make -j1 V=s
-      - name: Collect images
+      - name: Collect images and npu.ko
         run: |
           mkdir -p release_out
           cp -v bin/targets/zte/zx279133/*f7615tv3*-squashfs-sysupgrade.bin release_out/ || true
           cp -v bin/targets/zte/zx279133/*f7615tv3*-initramfs.itb release_out/ || true
+          find build_dir -name 'npu.ko' -exec cp -v {} release_out/npu.ko \;
           ls -lh release_out/
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
