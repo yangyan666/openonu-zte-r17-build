@@ -1,26 +1,4 @@
-From: yangyan666 <yangyan666@users.noreply.github.com>
-Subject: [PATCH] net: zte: zx279133-woe: reclaim 0-CPU TX completions from TKPLA
-
-Under ZTE 0-CPU WOE the NPU consumes the WOE TXD ring itself, so the WiFi
-chip's PCIe TX didx never advances: mt7915e's read_hw_didx() keeps returning
-0, zte_woe_tx_free_batch() never receives tokens, and the TX BP / TX_TOK rings
-are only seeded once. The seeded credits are gone after 20-30 s, bp_avail
-freezes at 31, bp_wr stays pinned at 4095 and the whole TX path stalls.
-
-The completion side still works: WOE writes one TKPLA record (token_id +
-buffer PA) per transmitted frame and the TX interrupt already drains it into
-token_pa_map[] / token_pa_valid[]. Only the return leg was missing.
-
-Add zte_woe_133_reclaim_tx_done() and call it from the TKPLA tasklet: walk the
-tokens the hardware popped out of TX_TOK_RING that already carry a PA, recycle
-them through the existing zte_woe_133_recycle_one_tok_locked() and republish
-BP_WR / TX_TOK_RING_WR with the same ordering the driver-fed path uses.
-Idempotent: only in-flight tokens with a valid PA are touched, so nothing
-changes when the normal completion feed is active. tx_free_batches (debugfs
-batches=) now advances, which is the live indicator that reclaim works.
-
-Signed-off-by: yangyan666 <yangyan666@users.noreply.github.com>
----
+diff --git a/drivers/net/ethernet/zte/zx279133-woe.c b/drivers/net/ethernet/zte/zx279133-woe.c
 --- a/drivers/net/ethernet/zte/zx279133-woe.c
 +++ b/drivers/net/ethernet/zte/zx279133-woe.c
 @@ -959,6 +959,9 @@
