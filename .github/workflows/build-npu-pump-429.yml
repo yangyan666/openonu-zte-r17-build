@@ -34,6 +34,15 @@ jobs:
           find ../builder -type f -name '*429*.patch' -size +1k -print -exec cp -v {} target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch \;
           wc -l target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch
           grep -c 'zte_woe_133_pump_tx_done_locked' target/linux/zte/patches-7.4/429-net-zx279133-wifi-woe-txdone-pump.patch || true
+      - name: Tune WOE watchdog
+        run: |
+          python3 ../builder/tools/tune_watchdog.py
+          grep -n -A4 'bool stalled_cond' package/kernel/mt76/patches/200-zte-mt7915-woe-0cpu-offload.patch | head -20
+      - name: Tune cpu DVFS
+        run: |
+          python3 ../builder/tools/tune_dvfs.py
+          grep -n 'CPU_FREQ_DEFAULT_GOV' target/linux/zte/zx279133/config-7.4
+          grep -c 'is_zx279132_soc || return 0' target/linux/zte/zx279133/base-files/etc/init.d/zx279132-cpufreq || true
       - name: Free disk
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/local/share/chromium
