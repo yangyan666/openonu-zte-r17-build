@@ -1,0 +1,149 @@
+From: yangyan666 <yangyan666@users.noreply.github.com>
+Subject: [PATCH] net: zte: zx279133-woe: pump TX completions from the WOE TXD ring RD
+
+Under ZTE 0-CPU WOE the WiFi chip's PCIe TX didx does not advance, so
+read_hw_didx() returns 0, zte_woe_tx_free_batch() is never fed and the BP /
+TOK rings are never refilled. Recycle completed buffers by walking the WOE
+TXD ring RD that the NPU advances, and republish both write pointers.
+
+Signed-off-by: yangyan666 <yangyan666@users.noreply.github.com>
+---
+--- a/drivers/net/ethernet/zte/zx279133-woe.c	2026-12-28 20:24:09.752849469 +0800
++++ b/drivers/net/ethernet/zte/zx279133-woe.c	2026-12-28 20:24:09.753849465 +0800
+@@ -248,6 +248,10 @@
+ 
+ 	/* Ring pointers (protected by tx_lock) */
+ 	u32 buf_ring_wr;
++	/* TXD_RD driven completion pump (ZX279133) */
++	u32 pump_tok_next;
++	u64 pump_frames;
++	u64 pump_bad_pa;
+ 	u32 tok_ring_wr;
+ 	u32 tok_ring_sw_rd;
+ 	u32 cpu_txd_wr;
+@@ -1136,6 +1140,7 @@
+ 			p->token_pa_valid[i] = 0;
+ 		}
+ 		p->tok_ring_wr = p->tok_ring_depth - 1U;
++		p->pump_tok_next = p->token_start;
+ 		dma_wmb();
+ 
+ 		if (idm && !p->dt_bp_seeded) {
+@@ -2203,6 +2208,96 @@
+ }
+ EXPORT_SYMBOL_GPL(zte_woe_handle_tx_done);
+ 
++/*
++ * TXD_RD driven TX completion pump (ZX279133, 0-CPU WOE path).
++ *
++ * With ZTE WOE the WiFi chip's PCIe TX didx never advances for frames the NPU
++ * pulls out of the CPU ring, so mt7915e's read_hw_didx() keeps returning 0,
++ * zte_woe_tx_free_batch() is never fed, and the TX BP ring / TX_TOK ring are
++ * only seeded once (buf_ring_wr = depth - 1). Hardware burns the initial 4095
++ * buffer credits in ~20-30 s, bp_avail freezes at 31 and the whole TX path dies.
++ *
++ * The only completion source that does advance is the WOE TXD ring RD, which
++ * the NPU bumps itself. One consumed TXD descriptor == one transmitted frame;
++ * its DMAD sdp0 holds the 2 KiB buffer PA that frame used. Recycle those
++ * buffers in order, together with the oldest issued token, and republish both
++ * ring write pointers.
++ */
++static void zte_woe_133_pump_tx_done_locked(struct zte_woe_dev *w,
++					    struct zte_woe_port_ctx *p)
++{
++	void __iomem *idm = zte_woe_idm_base();
++	__be32 *buf_ring = (__be32 *)((u8 *)p->ddr_virt + p->buf_ring_off);
++	__be16 *tok_ring = (__be16 *)((u8 *)p->ddr_virt +
++				      ZTE_WOE_TX_TOKRING_OFFSET);
++	const __le32 *dmad = (const __le32 *)((u8 *)p->ddr_virt +
++					      ZTE_WOE_TX_DMADRING_OFFSET);
++	u32 band = zte_woe_133_band(p->woe_id);
++	u32 ring = zte_woe_133_ring(p->woe_id);
++	u32 depth = p->tx_ring_depth;
++	u32 pool_pa, pool_end, hw_rd, done = 0, bad = 0;
++
++	if (!p->initialized || !p->ddr_virt || !idm || !depth ||
++	    !p->buf_ring_depth || !p->tok_ring_depth || !p->token_count)
++		return;
++
++	hw_rd = readl(w->base + ZX133_WOE_TX_TXD_RING_RD(ring));
++	if (hw_rd >= depth || hw_rd == p->woe_txd_rd)
++		return;
++
++	pool_pa = lower_32_bits(p->ddr_phys + ZTE_WOE_TX_BUF_POOL_OFFSET);
++	pool_end = pool_pa + zte_woe_port_buf_count(p) * zte_woe_tx_buf_size(w);
++
++	while (p->woe_txd_rd != hw_rd && done < 8192U) {
++		u32 i = p->woe_txd_rd;
++		u32 sdp0 = le32_to_cpu(READ_ONCE(dmad[i * 4U]));
++		u32 bwr, twr, tok;
++
++		if (sdp0 >= pool_pa && sdp0 < pool_end) {
++			bwr = p->buf_ring_wr + 1U;
++			if (bwr >= p->buf_ring_depth)
++				bwr = 0;
++			buf_ring[bwr] = cpu_to_be32(sdp0);
++			p->buf_ring_wr = bwr;
++
++			/* Tokens are issued in order, so recycle in order. */
++			tok = p->pump_tok_next;
++			if (tok < p->token_start ||
++			    tok >= p->token_start + p->token_count)
++				tok = p->token_start;
++			p->pump_tok_next = tok + 1U;
++
++			twr = p->tok_ring_wr + 1U;
++			if (twr >= p->tok_ring_depth)
++				twr = 0;
++			tok_ring[twr] = cpu_to_be16((u16)tok);
++			if (p->tok_ring_shadow)
++				p->tok_ring_shadow[twr] = (u16)tok;
++			p->tok_ring_wr = twr;
++
++			__clear_bit(tok - p->token_start, p->token_in_flight);
++			p->token_pa_valid[tok - p->token_start] = 0U;
++			p->token_pa_map[tok - p->token_start] = 0U;
++			done++;
++		} else {
++			bad++;
++		}
++
++		if (++p->woe_txd_rd >= depth)
++			p->woe_txd_rd = 0;
++	}
++
++	p->pump_frames += done;
++	p->pump_bad_pa += bad;
++
++	if (done) {
++		dma_wmb();
++		writel(p->buf_ring_wr, idm + ZX133_IDM_WOE_BP_WR_PTR(band));
++		(void)readl(w->base + 0x43b8U);
++		writel(p->tok_ring_wr, w->base + ZX133_WOE_TX_TOK_RING_WR(band));
++	}
++}
++
+ int zte_woe_sync_tx_done(u32 woe_id)
+ {
+ 	struct zte_woe_dev *w = READ_ONCE(g_zte_woe);
+@@ -2221,6 +2316,8 @@
+ 		hw_didx = p->wifi_ops->read_hw_didx(p->wifi_priv, woe_id);
+ 		zte_woe_advance_tx_done_locked(p, hw_didx);
+ 	}
++	if (!zte_woe_is_132(w) && READ_ONCE(p->initialized))
++		zte_woe_133_pump_tx_done_locked(w, p);
+ 	spin_unlock_irqrestore(&p->tx_lock, flags);
+ 	return 0;
+ }
+@@ -5059,6 +5156,11 @@
+ 			   (long long)atomic64_read(&p->irq_storm_heals),
+ 			   (long long)atomic64_read(&p->tx_dup_free),
+ 			   (long long)atomic64_read(&p->tx_bad_didx));
++		seq_printf(s,
++			   "woe%u: pump frames=%llu bad_pa=%llu next_tok=%u\n",
++			   i, (unsigned long long)READ_ONCE(p->pump_frames),
++			   (unsigned long long)READ_ONCE(p->pump_bad_pa),
++			   READ_ONCE(p->pump_tok_next));
+ 		if (!zte_woe_is_132(w) && p->initialized) {
+ 			u32 band = zte_woe_133_band(i);
+ 			u32 ring = zte_woe_133_ring(i);
