@@ -147,33 +147,3 @@ Signed-off-by: yangyan666 <yangyan666@users.noreply.github.com>
  		if (!zte_woe_is_132(w) && p->initialized) {
  			u32 band = zte_woe_133_band(i);
  			u32 ring = zte_woe_133_ring(i);
-@@ -2205,6 +2205,29 @@
- 		dev_info_ratelimited(w->dev,
- 				     "WOE%u SER tx_reset: bp_rd %u->%u bp_wr=%u bp_fifo %u->%u tok_rd=%u tok_wr=%u\n",
- 				     woe_id, pre_bp_rd, post_bp_rd, post_bp_wr,
- 				     pre_fifo, post_fifo, post_tok_rd,
- 				     post_tok_wr);
-+		/* V6: SER leaves the 0-CPU TX engine halted (cpu_dmad_rd frozen,
-+		 * txd_rd frozen, rings full of credits). Re-arm CTRL before return.
-+		 */
-+		{
-+			u32 cval = readl(w->base + ZX133_WOE_CTRL);
-+			u32 want = cval | ZTE_WOE_CTRL_ENABLE | ZTE_WOE_CTRL_TX_EN;
-+
-+			if (want != cval)
-+				writel(want, w->base + ZX133_WOE_CTRL);
-+			(void)readl(w->base + ZX133_WOE_CTRL);
-+			dev_info_ratelimited(w->dev,
-+					     "WOE%u SER re-arm ctrl %#010x->%#010x cpu_dmad=%u/%u txd_rd=%u tok_rd=%u\n",
-+					     woe_id, cval,
-+					     readl(w->base + ZX133_WOE_CTRL),
-+					     readl(w->base +
-+						    ZX133_WOE_TX_CPU_DMAD_RD_UPD(band)),
-+					     readl(w->base +
-+						    ZX133_WOE_TX_CPU_DMAD_WR(band)),
-+					     readl(w->base +
-+						    ZX133_WOE_TX_TXD_RING_RD(ring)),
-+					     readl(w->base +
-+						    ZX133_WOE_TX_TOK_RING_RD(band)));
-+		}
- 		/* TX_PTR_CLR_RDY has restarted the shared TKPLA_WRP */
